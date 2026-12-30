@@ -119,6 +119,16 @@ class _LinearKVCacheBackend:
         return k_attn, v_attn, pos_k, offset
 
 
+class BF16Linear(nn.Linear):
+    """Keep the original activation dtype on both sides of the projection."""
+
+    def __init__(self, in_features: int, out_features: int, bias: bool = False):
+        super().__init__(in_features, out_features, bias=bias, dtype=torch.bfloat16)
+
+    def forward(self, input: torch.Tensor) -> torch.Tensor:
+        return super().forward(input.to(self.weight.dtype)).to(input.dtype)
+
+
 class StreamingMultiheadAttention(StatefulModule):
     """Similar to `nn.MultiheadAttention` but with support for streaming.
 
@@ -140,6 +150,7 @@ class StreamingMultiheadAttention(StatefulModule):
         context: int | None = None,
         attn_dim: int | None = None,
         num_kv_heads: int | None = None,
+        bf16_weights: bool = False,
     ):
         super().__init__()
 
@@ -157,14 +168,16 @@ class StreamingMultiheadAttention(StatefulModule):
         self._cache_backend = _LinearKVCacheBackend(self.num_kv_heads, self.dim_per_head)
 
         kv_dim = self.dim_per_head * self.num_kv_heads
-        self.in_proj = nn.Linear(embed_dim, self.attn_dim + 2 * kv_dim, bias=False)
-        self.out_proj = nn.Linear(self.attn_dim, embed_dim, bias=False)
+        linear = BF16Linear if bf16_weights else nn.Linear
+        self.in_proj = linear(embed_dim, self.attn_dim + 2 * kv_dim, bias=False)
+        self.out_proj = linear(self.attn_dim, embed_dim, bias=False)
 
     def init_state(self, batch_size: int, sequence_length: int) -> dict[str, torch.Tensor]:
         weight = self.in_proj.weight
         if isinstance(weight, torch.Tensor):
             device = weight.device
-            dtype = weight.dtype
+            # BF16Linear returns float32 for the float32 inputs of FlowLM.
+            dtype = torch.float32 if isinstance(self.in_proj, BF16Linear) else weight.dtype
         else:
             # torch.ao dynamic-quantized Linear: weight is a method returning a
             # qint8 tensor, but activations stay float32 — that's what the cache holds.

@@ -33,6 +33,7 @@ class FlowLMTransformerConfig(StrictModel):
     d_model: int
     num_heads: int
     num_layers: int
+    bf16_weights: bool = False
     # Width of queries and of the attention output; d_model when None.
     attn_dim: int | None = None
     # Key/value heads, each shared by num_heads // num_kv_heads query heads; num_heads when None.

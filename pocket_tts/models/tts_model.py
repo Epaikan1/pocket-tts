@@ -301,6 +301,7 @@ class TTSModel(nn.Module):
         quantize: bool = False,
         checkpoint: str | Path | None = None,
         lsd_decode_steps: int | None = None,
+        bf16_weights: bool = False,
     ) -> Self:
         """Load a pre-trained TTS model with specified configuration.
 
@@ -335,6 +336,10 @@ class TTSModel(nn.Module):
                 inference speed by ~27% on x86 (FBGEMM).
                 No measurable impact on speech quality (WER unchanged).
                 For optimized performance, install torchao: ``pip install pocket-tts[quantize]``
+            bf16_weights: Store and run the FlowLM transformer's linear layers in
+                bfloat16. Keeps the attention cache and the rest of the model in
+                their original precision. May change the audio and CPU speed.
+                Incompatible with ``quantize=True``.
 
         Returns:
             TTSModel: Fully initialized model with loaded weights on cpu, ready for
@@ -376,6 +381,10 @@ class TTSModel(nn.Module):
         if Path(suffix_source).suffix not in (".yaml", ".yml"):
             raise ValueError("Config should be a path to a YAML file ending with .yaml")
         model_config = load_config(config_path)
+        if bf16_weights:
+            model_config.flow_lm.transformer.bf16_weights = True
+        if quantize and model_config.flow_lm.transformer.bf16_weights:
+            raise ValueError("bf16_weights and quantize cannot be used together")
         if temp is None:
             temp = model_config.default_temperature
         if eos_threshold is None:

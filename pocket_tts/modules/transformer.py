@@ -3,7 +3,11 @@ import torch.nn as nn
 from torch.nn import functional as F
 from typing_extensions import Self
 
-from pocket_tts.modules.attention import StreamingMultiheadAttention, _cached_causal_mask
+from pocket_tts.modules.attention import (
+    BF16Linear,
+    StreamingMultiheadAttention,
+    _cached_causal_mask,
+)
 from pocket_tts.modules.layer_scale import LayerScale
 from pocket_tts.modules.rope import RotaryEmbedding
 from pocket_tts.modules.stateful_module import ModelState
@@ -26,6 +30,7 @@ class StreamingTransformerLayer(nn.Module):
         layer_scale: float | None = None,
         attn_dim: int | None = None,
         num_kv_heads: int | None = None,
+        bf16_weights: bool = False,
     ):
         super().__init__()
         self.self_attn = StreamingMultiheadAttention(
@@ -35,12 +40,14 @@ class StreamingTransformerLayer(nn.Module):
             context=context,
             attn_dim=attn_dim,
             num_kv_heads=num_kv_heads,
+            bf16_weights=bf16_weights,
         )
         self.norm1 = nn.LayerNorm(d_model, eps=1e-5)
         self.norm2 = nn.LayerNorm(d_model, eps=1e-5)
 
-        self.linear1 = nn.Linear(d_model, dim_feedforward, bias=False)
-        self.linear2 = nn.Linear(dim_feedforward, d_model, bias=False)
+        linear = BF16Linear if bf16_weights else nn.Linear
+        self.linear1 = linear(d_model, dim_feedforward, bias=False)
+        self.linear2 = linear(dim_feedforward, d_model, bias=False)
 
         if layer_scale is None:
             self.layer_scale_1 = nn.Identity()
@@ -83,6 +90,7 @@ class StreamingTransformer(nn.Module):
         max_period: float = 10_000.0,
         attn_dim: int | None = None,
         num_kv_heads: int | None = None,
+        bf16_weights: bool = False,
     ):
         super().__init__()
         assert (attn_dim or d_model) % num_heads == 0
@@ -103,6 +111,7 @@ class StreamingTransformer(nn.Module):
                     layer_scale=layer_scale,
                     attn_dim=attn_dim,
                     num_kv_heads=num_kv_heads,
+                    bf16_weights=bf16_weights,
                 )
             )
 
@@ -117,6 +126,7 @@ class StreamingTransformer(nn.Module):
             max_period=float(config.max_period),
             attn_dim=config.attn_dim,
             num_kv_heads=config.num_kv_heads,
+            bf16_weights=config.bf16_weights,
         )
 
     def forward(self, x: torch.Tensor, model_state: ModelState | None) -> torch.Tensor:
